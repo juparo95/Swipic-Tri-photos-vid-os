@@ -1,0 +1,1751 @@
+name: Fabriquer Swipic (APK + AAB Play Store)
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Creer le projet Android
+        run: |
+          cat > settings.gradle <<'FIN_DU_FICHIER'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "Swipic"
+          include ":app"
+          FIN_DU_FICHIER
+          cat > build.gradle <<'FIN_DU_FICHIER'
+          plugins { id 'com.android.application' version '8.11.1' apply false }
+          FIN_DU_FICHIER
+          cat > gradle.properties <<'FIN_DU_FICHIER'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          FIN_DU_FICHIER
+          mkdir -p app
+          cat > app/build.gradle <<'FIN_DU_FICHIER'
+          plugins { id 'com.android.application' }
+          def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+          android {
+              namespace 'be.nicitra.swipic'
+              compileSdk 36
+              defaultConfig {
+                  applicationId 'be.nicitra.swipic'
+                  minSdk 30
+                  targetSdk 36
+                  versionCode runNumber
+                  versionName '1.2'
+              }
+              signingConfigs {
+                  swipic {
+                      storeFile file('swipic.keystore')
+                      storePassword 'MwPfXHSVbqIVBXSqVNZrIdjI'
+                      keyAlias 'swipic'
+                      keyPassword 'MwPfXHSVbqIVBXSqVNZrIdjI'
+                  }
+              }
+              buildTypes {
+                  debug { signingConfig signingConfigs.swipic }
+                  release {
+                      signingConfig signingConfigs.swipic
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          FIN_DU_FICHIER
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'FIN_DU_FICHIER'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+              <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+              <uses-permission android:name="android.permission.MANAGE_MEDIA" />
+              <application
+                  android:label="Swipic"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          FIN_DU_FICHIER
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'FIN_DU_FICHIER'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_logo" />
+              <foreground android:drawable="@drawable/ic_fg" />
+          </adaptive-icon>
+          FIN_DU_FICHIER
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_fg.xml <<'FIN_DU_FICHIER'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#00000000" />
+          </shape>
+          FIN_DU_FICHIER
+          mkdir -p app/src/main/java/be/nicitra/swipic
+          cat > app/src/main/java/be/nicitra/swipic/MainActivity.java <<'FIN_DU_FICHIER'
+          package be.nicitra.swipic;
+
+          import android.Manifest;
+          import android.animation.Animator;
+          import android.animation.AnimatorListenerAdapter;
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.app.PendingIntent;
+          import android.content.ContentUris;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.database.Cursor;
+          import android.graphics.Bitmap;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.ImageDecoder;
+          import android.graphics.Insets;
+          import android.graphics.Matrix;
+          import android.graphics.Paint;
+          import android.graphics.RectF;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.Drawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.media.AudioManager;
+          import android.media.MediaPlayer;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.SystemClock;
+          import android.provider.MediaStore;
+          import android.provider.Settings;
+          import android.util.LruCache;
+          import android.util.Size;
+          import android.util.TypedValue;
+          import android.view.GestureDetector;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.ScaleGestureDetector;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.WindowInsets;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.SeekBar;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import android.widget.VideoView;
+
+          import java.text.DateFormat;
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Date;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.Random;
+          import java.util.Set;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class MainActivity extends Activity {
+
+              static final int REQ_PERM = 1, REQ_DELETE = 2, REQ_RESTORE = 3;
+              static final int PHOTO = 0, VIDEO = 1;
+              static final int BG = 0xFF121216, CARD = 0xFF1E1E26, RED = 0xFFFF4D67, GREEN = 0xFF2ED47A, GREY = 0xFF9A9AAA, ACCENT = 0xFF5B5BF0;
+              static final long GO = 1_000_000_000L;
+
+              static class Item { long id; Uri uri; long size; long duration; long date; }
+              static class Action { int mode; int index; Item item; boolean kept; boolean trashed; }
+
+              int mode = PHOTO;
+              @SuppressWarnings("unchecked")
+              ArrayList<Item>[] lists = new ArrayList[]{new ArrayList<Item>(), new ArrayList<Item>()};
+              boolean[] loaded = {false, false};
+              int[] index = {0, 0};
+              long[] freed = {0, 0};
+              int[] deleted = {0, 0};
+              ArrayDeque<Action> history = new ArrayDeque<>();
+
+              SharedPreferences prefs;
+              final ExecutorService exec = Executors.newFixedThreadPool(2);
+              final ExecutorService fullExec = Executors.newSingleThreadExecutor();
+              final Handler ui = new Handler(Looper.getMainLooper());
+              LruCache<Long, Bitmap> cache;
+
+              FrameLayout frame;
+              LinearLayout root, mainPanel, permPanel;
+              TextView tabPhoto, tabVideo, counter, banner, emptyText;
+              FrameLayout cardHost;
+              Button btnDel, btnKeep, btnUndo;
+              Fireworks fireworks;
+
+              // Carte du dessus
+              FrameLayout card;
+              Item cardItem;
+              ZoomImage cardImage;
+              TextView stampDel, stampKeep, playBtn, seekHint;
+              View touchLayer;
+              boolean busy;
+
+              // Vidéo
+              VideoView video;
+              MediaPlayer player;
+              SeekBar seekBar;
+              TextView tCur, tDur, ppBtn, muteBtn;
+              boolean userSeeking;
+
+              Item pendingDelete;
+              Action pendingRestore;
+
+              // ================================================================ cycle de vie
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  prefs = getSharedPreferences("tri", MODE_PRIVATE);
+                  int max = (int) (Runtime.getRuntime().maxMemory() / 6);
+                  cache = new LruCache<Long, Bitmap>(max) {
+                      @Override protected int sizeOf(Long k, Bitmap v) { return v.getByteCount(); }
+                  };
+                  buildUi();
+                  setContentView(frame);
+                  if (hasPerm()) start(); else showPermPanel();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  updateBanner();
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  if (video != null && video.isPlaying()) { video.pause(); refreshPlayUi(); }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  ui.removeCallbacksAndMessages(null);
+                  exec.shutdownNow();
+                  fullExec.shutdownNow();
+              }
+
+              // ================================================================ outils d'interface
+
+              int dp(float v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
+
+              GradientDrawable round(int color, float radius) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(radius));
+                  return g;
+              }
+
+              TextView text(String s, float sp, int color, boolean bold) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(sp);
+                  t.setTextColor(color);
+                  if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+                  return t;
+              }
+
+              void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+              // ================================================================ construction de l'écran
+
+              void buildUi() {
+                  frame = new FrameLayout(this);
+                  root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(BG);
+                  root.setOnApplyWindowInsetsListener((v, ins) -> {
+                      Insets i = ins.getInsets(WindowInsets.Type.systemBars());
+                      v.setPadding(i.left, i.top, i.right, i.bottom);
+                      return WindowInsets.CONSUMED;
+                  });
+                  frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+                  fireworks = new Fireworks(this);
+                  fireworks.setVisibility(View.GONE);
+                  frame.addView(fireworks, new FrameLayout.LayoutParams(-1, -1));
+
+                  LinearLayout head = new LinearLayout(this);
+                  head.setGravity(Gravity.CENTER_VERTICAL);
+                  head.setPadding(dp(18), dp(12), dp(10), dp(4));
+                  head.addView(text("Swipic", 24, Color.WHITE, true), new LinearLayout.LayoutParams(0, -2, 1));
+                  TextView gear = text("⚙", 26, Color.WHITE, false);
+                  gear.setPadding(dp(12), dp(4), dp(12), dp(4));
+                  gear.setOnClickListener(v -> showSettings());
+                  head.addView(gear);
+                  root.addView(head);
+
+                  LinearLayout tabs = new LinearLayout(this);
+                  tabs.setPadding(dp(14), dp(6), dp(14), dp(6));
+                  tabPhoto = tab("📷  Photos", PHOTO);
+                  tabVideo = tab("🎬  Vidéos", VIDEO);
+                  LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, dp(44), 1);
+                  tl.setMargins(dp(4), 0, dp(4), 0);
+                  tabs.addView(tabPhoto, tl);
+                  tabs.addView(tabVideo, new LinearLayout.LayoutParams(tl));
+                  root.addView(tabs);
+
+                  banner = text("⚡ Pour supprimer sans confirmation à chaque fois, touche ici pour autoriser « Gestion des médias ».", 13, Color.WHITE, false);
+                  banner.setBackground(round(0xFF3A2E5C, 12));
+                  banner.setPadding(dp(14), dp(10), dp(14), dp(10));
+                  banner.setOnClickListener(v -> openManageMedia());
+                  LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+                  bl.setMargins(dp(18), dp(4), dp(18), dp(4));
+                  root.addView(banner, bl);
+
+                  mainPanel = new LinearLayout(this);
+                  mainPanel.setOrientation(LinearLayout.VERTICAL);
+
+                  counter = text("", 13, GREY, false);
+                  counter.setGravity(Gravity.CENTER);
+                  counter.setPadding(dp(8), dp(4), dp(8), dp(4));
+                  mainPanel.addView(counter);
+
+                  cardHost = new FrameLayout(this);
+                  emptyText = text("", 18, Color.WHITE, false);
+                  emptyText.setGravity(Gravity.CENTER);
+                  emptyText.setPadding(dp(30), 0, dp(30), 0);
+                  cardHost.addView(emptyText, new FrameLayout.LayoutParams(-1, -1));
+                  mainPanel.addView(cardHost, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  LinearLayout bottom = new LinearLayout(this);
+                  bottom.setGravity(Gravity.CENTER);
+                  bottom.setPadding(dp(10), dp(10), dp(10), dp(16));
+                  btnDel = roundButton("✕", RED, 64);
+                  btnUndo = roundButton("↶", GREY, 48);
+                  btnKeep = roundButton("♥", GREEN, 64);
+                  btnDel.setOnClickListener(v -> { if (card != null && !busy) fling(false); });
+                  btnKeep.setOnClickListener(v -> { if (card != null && !busy) fling(true); });
+                  btnUndo.setOnClickListener(v -> undo());
+                  bottom.addView(labeled(btnDel, "Supprimer", 64));
+                  bottom.addView(labeled(btnUndo, "Annuler", 48));
+                  bottom.addView(labeled(btnKeep, "Garder", 64));
+                  mainPanel.addView(bottom);
+                  root.addView(mainPanel, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  permPanel = new LinearLayout(this);
+                  permPanel.setOrientation(LinearLayout.VERTICAL);
+                  permPanel.setGravity(Gravity.CENTER);
+                  permPanel.setPadding(dp(30), 0, dp(30), 0);
+                  TextView pt = text("Pour trier tes photos et vidéos, l'appli doit pouvoir y accéder.\n\nChoisis « Tout autoriser » quand Android te le demande.", 17, Color.WHITE, false);
+                  pt.setGravity(Gravity.CENTER);
+                  permPanel.addView(pt);
+                  Button pb = new Button(this);
+                  pb.setText("Autoriser l'accès");
+                  pb.setAllCaps(false);
+                  pb.setTextColor(Color.WHITE);
+                  pb.setBackground(round(ACCENT, 24));
+                  pb.setPadding(dp(28), 0, dp(28), 0);
+                  pb.setOnClickListener(v -> askPerm());
+                  LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, dp(52));
+                  pl.topMargin = dp(24);
+                  permPanel.addView(pb, pl);
+                  permPanel.setVisibility(View.GONE);
+                  root.addView(permPanel, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  styleTabs();
+              }
+
+              TextView tab(String label, int m) {
+                  TextView t = text(label, 15, Color.WHITE, true);
+                  t.setGravity(Gravity.CENTER);
+                  t.setOnClickListener(v -> setMode(m));
+                  return t;
+              }
+
+              void styleTabs() {
+                  tabPhoto.setBackground(round(mode == PHOTO ? ACCENT : 0xFF24242E, 22));
+                  tabVideo.setBackground(round(mode == VIDEO ? ACCENT : 0xFF24242E, 22));
+                  tabPhoto.setTextColor(mode == PHOTO ? Color.WHITE : GREY);
+                  tabVideo.setTextColor(mode == VIDEO ? Color.WHITE : GREY);
+              }
+
+              Button roundButton(String s, int color, int size) {
+                  Button b = new Button(this);
+                  b.setText(s);
+                  b.setTextSize(size == 64 ? 26 : 20);
+                  b.setTextColor(color);
+                  b.setPadding(0, 0, 0, 0);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(0xFF24242E);
+                  g.setStroke(dp(2), color);
+                  b.setBackground(g);
+                  b.setStateListAnimator(null);
+                  return b;
+              }
+
+              View labeled(Button b, String label, int size) {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setGravity(Gravity.CENTER_HORIZONTAL);
+                  l.addView(b, new LinearLayout.LayoutParams(dp(size), dp(size)));
+                  TextView t = text(label, 12, GREY, false);
+                  t.setPadding(0, dp(4), 0, 0);
+                  l.addView(t);
+                  l.setLayoutParams(new LinearLayout.LayoutParams(dp(96), -2));
+                  return l;
+              }
+
+              void updateBanner() {
+                  boolean show = Build.VERSION.SDK_INT >= 31 && hasPerm() && !MediaStore.canManageMedia(this);
+                  if (banner != null) banner.setVisibility(show ? View.VISIBLE : View.GONE);
+              }
+
+              void openManageMedia() {
+                  if (Build.VERSION.SDK_INT < 31) return;
+                  try {
+                      startActivity(new Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:" + getPackageName())));
+                  } catch (Exception e) {
+                      toast("Ouvre Paramètres > Applis > Swipic > Gestion des médias.");
+                  }
+              }
+
+              // ================================================================ permissions
+
+              boolean granted(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+
+              boolean hasPerm() {
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      return (granted(Manifest.permission.READ_MEDIA_IMAGES) && granted(Manifest.permission.READ_MEDIA_VIDEO))
+                              || (Build.VERSION.SDK_INT >= 34 && granted("android.permission.READ_MEDIA_VISUAL_USER_SELECTED"));
+                  }
+                  return granted(Manifest.permission.READ_EXTERNAL_STORAGE);
+              }
+
+              void askPerm() {
+                  String[] p;
+                  if (Build.VERSION.SDK_INT >= 34)
+                      p = new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"};
+                  else if (Build.VERSION.SDK_INT >= 33)
+                      p = new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO};
+                  else
+                      p = new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
+                  requestPermissions(p, REQ_PERM);
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+                  super.onRequestPermissionsResult(code, perms, res);
+                  if (code != REQ_PERM) return;
+                  if (hasPerm()) start();
+                  else {
+                      toast("Sans accès, l'appli ne peut pas afficher tes médias. Active-le dans Paramètres > Applis > Swipic > Autorisations.");
+                      if (!shouldShowRequestPermissionRationale(perms.length > 0 ? perms[0] : Manifest.permission.READ_MEDIA_IMAGES)) {
+                          try {
+                              startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                          } catch (Exception ignored) { }
+                      }
+                  }
+              }
+
+              void showPermPanel() {
+                  mainPanel.setVisibility(View.GONE);
+                  permPanel.setVisibility(View.VISIBLE);
+                  banner.setVisibility(View.GONE);
+              }
+
+              void start() {
+                  permPanel.setVisibility(View.GONE);
+                  mainPanel.setVisibility(View.VISIBLE);
+                  updateBanner();
+                  setMode(mode);
+              }
+
+              // ================================================================ données
+
+              Set<String> keptSet(int m) {
+                  return new HashSet<>(prefs.getStringSet(m == PHOTO ? "kept_photo" : "kept_video", new HashSet<String>()));
+              }
+
+              void saveKept(int m, Set<String> s) {
+                  prefs.edit().putStringSet(m == PHOTO ? "kept_photo" : "kept_video", s).apply();
+              }
+
+              boolean permanent() { return prefs.getBoolean("permanent", false); }
+              boolean oldestFirst() { return prefs.getBoolean("oldest", false); }
+              boolean muted() { return prefs.getBoolean("muted", false); }
+              long totalFreed() { return prefs.getLong("total_freed", 0); }
+
+              void load(int m) {
+                  emptyText.setText("Chargement…");
+                  clearCard();
+                  exec.execute(() -> {
+                      ArrayList<Item> out = new ArrayList<>();
+                      Uri coll = m == PHOTO
+                              ? MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                              : MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+                      String[] proj = m == PHOTO
+                              ? new String[]{MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED}
+                              : new String[]{MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DURATION};
+                      String order = MediaStore.MediaColumns.DATE_ADDED + (oldestFirst() ? " ASC" : " DESC");
+                      Set<String> kept = keptSet(m);
+                      try (Cursor c = getContentResolver().query(coll, proj, null, null, order)) {
+                          if (c != null) {
+                              while (c.moveToNext()) {
+                                  long id = c.getLong(0);
+                                  if (kept.contains(String.valueOf(id))) continue;
+                                  Item it = new Item();
+                                  it.id = id;
+                                  it.uri = ContentUris.withAppendedId(coll, id);
+                                  it.size = c.getLong(1);
+                                  long taken = c.isNull(2) ? 0 : c.getLong(2);
+                                  it.date = taken > 0 ? taken : c.getLong(3) * 1000L;
+                                  if (m == VIDEO) it.duration = c.isNull(4) ? 0 : c.getLong(4);
+                                  out.add(it);
+                              }
+                          }
+                      } catch (Exception e) {
+                          ui.post(() -> toast("Erreur de lecture : " + e.getMessage()));
+                      }
+                      ui.post(() -> {
+                          lists[m] = out;
+                          index[m] = 0;
+                          loaded[m] = true;
+                          if (mode == m) showCard();
+                      });
+                  });
+              }
+
+              void setMode(int m) {
+                  stopVideo();
+                  mode = m;
+                  styleTabs();
+                  if (!loaded[m]) load(m); else showCard();
+              }
+
+              interface OnBitmap { void run(Bitmap b); }
+
+              /** Aperçu rapide (taille écran), mis en cache. */
+              void fetchThumb(Item it, OnBitmap done) {
+                  Bitmap c = cache.get(it.id);
+                  if (c != null) { if (done != null) done.run(c); return; }
+                  int w = Math.min(getResources().getDisplayMetrics().widthPixels, 1440);
+                  int h = Math.min(getResources().getDisplayMetrics().heightPixels, 2000);
+                  exec.execute(() -> {
+                      Bitmap bm = null;
+                      try {
+                          bm = getContentResolver().loadThumbnail(it.uri, new Size(w, h), null);
+                      } catch (Exception ignored) { }
+                      if (bm == null) return;
+                      final Bitmap fb = bm;
+                      ui.post(() -> {
+                          cache.put(it.id, fb);
+                          if (done != null) done.run(fb);
+                      });
+                  });
+              }
+
+              /** Photo en pleine qualité (résolution d'origine, limitée à 4096 px pour l'affichage). */
+              void fetchFull(Item it, OnBitmap done) {
+                  fullExec.execute(() -> {
+                      if (cardItem != it) return;
+                      Bitmap bm = null;
+                      try {
+                          bm = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), it.uri), (dec, info, src) -> {
+                              int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                              double s = Math.max(Math.max(w, h) / 4096.0, Math.sqrt((double) w * h / 16_000_000.0));
+                              dec.setTargetSampleSize(Math.max(1, (int) Math.ceil(s)));
+                          });
+                      } catch (Throwable ignored) { }
+                      if (bm == null) return;
+                      final Bitmap fb = bm;
+                      ui.post(() -> done.run(fb));
+                  });
+              }
+
+              // ================================================================ cartes
+
+              String fmtSize(long b) {
+                  if (b >= GO) return String.format(Locale.FRANCE, "%.2f Go", b / (double) GO);
+                  return String.format(Locale.FRANCE, "%.1f Mo", b / 1_000_000.0);
+              }
+
+              String fmtDur(long ms) {
+                  long s = Math.max(0, ms) / 1000;
+                  if (s >= 3600) return String.format(Locale.FRANCE, "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60);
+                  return String.format(Locale.FRANCE, "%d:%02d", s / 60, s % 60);
+              }
+
+              void updateCounter() {
+                  int left = Math.max(0, lists[mode].size() - index[mode]);
+                  String what = mode == PHOTO ? "photo" : "vidéo";
+                  counter.setText(left + " " + what + (left > 1 ? "s" : "") + " à trier  ·  " + fmtSize(freed[mode]) + " libérés\n"
+                          + "Total libéré depuis le début : " + fmtSize(totalFreed()));
+              }
+
+              void clearCard() {
+                  stopVideo();
+                  ui.removeCallbacks(tick);
+                  cardHost.removeAllViews();
+                  cardHost.addView(emptyText, new FrameLayout.LayoutParams(-1, -1));
+                  card = null;
+                  cardItem = null;
+                  cardImage = null;
+                  playBtn = null;
+                  seekBar = null;
+                  tCur = tDur = ppBtn = muteBtn = seekHint = null;
+              }
+
+              void showCard() {
+                  clearCard();
+                  busy = false;
+                  updateCounter();
+                  List<Item> l = lists[mode];
+                  int i = index[mode];
+                  if (i >= l.size()) {
+                      emptyText.setText(!loaded[mode] ? "Chargement…"
+                              : (mode == PHOTO ? "📷\n\nToutes les photos sont triées 🎉" : "🎬\n\nToutes les vidéos sont triées 🎉")
+                              + "\n\nLes médias gardés ne reviennent plus.\nRéglages ⚙ pour tout revoir.");
+                      btnDel.setEnabled(false);
+                      btnKeep.setEnabled(false);
+                      return;
+                  }
+                  emptyText.setText("");
+                  btnDel.setEnabled(true);
+                  btnKeep.setEnabled(true);
+                  if (i + 1 < l.size()) {
+                      FrameLayout next = buildCard(l.get(i + 1), false);
+                      next.setScaleX(0.94f);
+                      next.setScaleY(0.94f);
+                      next.setAlpha(0.6f);
+                      cardHost.addView(next);
+                  }
+                  if (i + 2 < l.size()) fetchThumb(l.get(i + 2), null);
+                  cardItem = l.get(i);
+                  card = buildCard(cardItem, true);
+                  cardHost.addView(card);
+                  if (mode == PHOTO) {
+                      final Item it = cardItem;
+                      final ZoomImage iv = cardImage;
+                      fetchFull(it, bm -> { if (cardItem == it && cardImage == iv) iv.setImageBitmap(bm); });
+                  } else {
+                      ui.post(tick);
+                  }
+              }
+
+              FrameLayout buildCard(Item it, boolean top) {
+                  FrameLayout c = new FrameLayout(this);
+                  c.setBackground(round(CARD, 22));
+                  c.setClipToOutline(true);
+                  c.setElevation(dp(top ? 8 : 2));
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -1);
+                  lp.setMargins(dp(14), dp(6), dp(14), dp(6));
+                  c.setLayoutParams(lp);
+
+                  ZoomImage iv = new ZoomImage(this);
+                  iv.setBackgroundColor(Color.BLACK);
+                  c.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+                  fetchThumb(it, bm -> { if (iv.getDrawable() == null) iv.setImageBitmap(bm); });
+
+                  String info = DateFormat.getDateInstance(DateFormat.LONG, Locale.FRANCE).format(new Date(it.date)) + "  ·  " + fmtSize(it.size);
+                  TextView inf = text(info, 13, Color.WHITE, false);
+                  inf.setShadowLayer(6, 0, 0, Color.BLACK);
+                  inf.setPadding(dp(14), dp(10), dp(14), dp(12));
+                  FrameLayout.LayoutParams il = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+                  if (mode == VIDEO) il.bottomMargin = dp(52);
+                  c.addView(inf, il);
+
+                  TextView play = null;
+                  if (mode == VIDEO) {
+                      play = text("▶", 34, Color.WHITE, false);
+                      play.setGravity(Gravity.CENTER);
+                      play.setPadding(dp(6), 0, 0, 0);
+                      GradientDrawable g = new GradientDrawable();
+                      g.setShape(GradientDrawable.OVAL);
+                      g.setColor(0x99000000);
+                      g.setStroke(dp(2), Color.WHITE);
+                      play.setBackground(g);
+                      c.addView(play, new FrameLayout.LayoutParams(dp(84), dp(84), Gravity.CENTER));
+                  }
+
+                  if (top) {
+                      cardImage = iv;
+                      playBtn = play;
+                      stampKeep = stamp("GARDER", GREEN, -14);
+                      FrameLayout.LayoutParams kl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+                      kl.setMargins(dp(22), dp(30), 0, 0);
+                      c.addView(stampKeep, kl);
+                      stampDel = stamp("SUPPRIMER", RED, 14);
+                      FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+                      sl.setMargins(0, dp(30), dp(22), 0);
+                      c.addView(stampDel, sl);
+
+                      touchLayer = new View(this);
+                      touchLayer.setOnTouchListener(new Gestures());
+                      c.addView(touchLayer, new FrameLayout.LayoutParams(-1, -1));
+
+                      if (mode == VIDEO) {
+                          seekHint = text("", 22, Color.WHITE, true);
+                          seekHint.setBackground(round(0x99000000, 30));
+                          seekHint.setPadding(dp(18), dp(8), dp(18), dp(8));
+                          seekHint.setAlpha(0f);
+                          c.addView(seekHint, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+                          c.addView(buildControls(it), new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+                      } else {
+                          TextView zh = text("Pince ou tape 2× pour zoomer", 12, 0xCCFFFFFF, false);
+                          zh.setShadowLayer(6, 0, 0, Color.BLACK);
+                          zh.setPadding(dp(14), dp(10), dp(14), dp(12));
+                          c.addView(zh, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
+                      }
+                  }
+                  return c;
+              }
+
+              View buildControls(Item it) {
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setGravity(Gravity.CENTER_VERTICAL);
+                  bar.setPadding(dp(8), dp(6), dp(8), dp(8));
+                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xDD000000, 0x00000000});
+                  bar.setBackground(g);
+
+                  ppBtn = text("▶", 20, Color.WHITE, false);
+                  ppBtn.setGravity(Gravity.CENTER);
+                  ppBtn.setOnClickListener(v -> togglePlay());
+                  bar.addView(ppBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+                  tCur = text("0:00", 12, Color.WHITE, false);
+                  bar.addView(tCur);
+
+                  seekBar = new SeekBar(this);
+                  seekBar.setMax((int) Math.max(1000, it.duration));
+                  seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                          if (!fromUser) return;
+                          if (tCur != null) tCur.setText(fmtDur(p));
+                          if (player != null) seekTo(p);
+                      }
+                      @Override public void onStartTrackingTouch(SeekBar s) {
+                          userSeeking = true;
+                          if (video == null) startVideo(false, s.getProgress());
+                      }
+                      @Override public void onStopTrackingTouch(SeekBar s) {
+                          userSeeking = false;
+                          if (player != null) seekTo(s.getProgress());
+                      }
+                  });
+                  bar.addView(seekBar, new LinearLayout.LayoutParams(0, dp(36), 1));
+
+                  tDur = text(fmtDur(it.duration), 12, Color.WHITE, false);
+                  bar.addView(tDur);
+
+                  muteBtn = text(muted() ? "🔇" : "🔊", 20, Color.WHITE, false);
+                  muteBtn.setGravity(Gravity.CENTER);
+                  muteBtn.setOnClickListener(v -> {
+                      prefs.edit().putBoolean("muted", !muted()).apply();
+                      applyMute();
+                      toast(muted() ? "Son coupé" : "Son activé");
+                  });
+                  bar.addView(muteBtn, new LinearLayout.LayoutParams(dp(44), dp(40)));
+                  return bar;
+              }
+
+              TextView stamp(String s, int color, float rot) {
+                  TextView t = text(s, 28, color, true);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(0x33000000);
+                  g.setCornerRadius(dp(8));
+                  g.setStroke(dp(4), color);
+                  t.setBackground(g);
+                  t.setPadding(dp(12), dp(4), dp(12), dp(4));
+                  t.setRotation(rot);
+                  t.setAlpha(0f);
+                  return t;
+              }
+
+              // ================================================================ gestes
+
+              class Gestures implements View.OnTouchListener {
+                  float x0, y0, lastX, lastY;
+                  boolean drag, multi, resetLast;
+
+                  final ScaleGestureDetector scale = new ScaleGestureDetector(MainActivity.this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                      @Override public boolean onScale(ScaleGestureDetector d) {
+                          if (mode == PHOTO && cardImage != null) cardImage.zoomBy(d.getScaleFactor(), d.getFocusX(), d.getFocusY());
+                          return true;
+                      }
+                  });
+
+                  final GestureDetector taps = new GestureDetector(MainActivity.this, new GestureDetector.SimpleOnGestureListener() {
+                      @Override public boolean onDown(MotionEvent e) { return true; }
+                      @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                          if (mode == VIDEO) togglePlay();
+                          return true;
+                      }
+                      @Override public boolean onDoubleTap(MotionEvent e) {
+                          if (mode == PHOTO) {
+                              if (cardImage != null) cardImage.toggleZoom(e.getX(), e.getY());
+                          } else if (touchLayer != null) {
+                              seekBy(e.getX() < touchLayer.getWidth() / 2f ? -5000 : 5000);
+                          }
+                          return true;
+                      }
+                  });
+
+                  @Override
+                  public boolean onTouch(View v, MotionEvent e) {
+                      if (card == null || busy) return true;
+                      scale.onTouchEvent(e);
+                      taps.onTouchEvent(e);
+                      int a = e.getActionMasked();
+                      float rx = e.getRawX(), ry = e.getRawY();
+                      boolean zoomed = mode == PHOTO && cardImage != null && cardImage.isZoomed();
+
+                      if (a == MotionEvent.ACTION_DOWN) {
+                          x0 = lastX = rx;
+                          y0 = lastY = ry;
+                          drag = multi = resetLast = false;
+                          return true;
+                      }
+                      if (e.getPointerCount() > 1 || scale.isInProgress()) {
+                          if (!multi) {
+                              multi = true;
+                              if (drag) { drag = false; snapBack(); }
+                          }
+                          resetLast = true;
+                          return true;
+                      }
+                      if (a == MotionEvent.ACTION_MOVE) {
+                          if (resetLast) { lastX = rx; lastY = ry; resetLast = false; return true; }
+                          if (zoomed) {
+                              cardImage.pan(rx - lastX, ry - lastY);
+                          } else if (!multi) {
+                              float dx = rx - x0, dy = ry - y0;
+                              if (!drag && (Math.abs(dx) > dp(14) || Math.abs(dy) > dp(14))) {
+                                  drag = true;
+                                  stopVideo();
+                              }
+                              if (drag) {
+                                  card.setTranslationX(dx);
+                                  card.setTranslationY(dy * 0.25f);
+                                  card.setRotation(dx / Math.max(1, card.getWidth()) * 18f);
+                                  float p = Math.min(1f, Math.abs(dx) / (card.getWidth() * 0.3f));
+                                  stampKeep.setAlpha(dx > 0 ? p : 0f);
+                                  stampDel.setAlpha(dx < 0 ? p : 0f);
+                              }
+                          }
+                          lastX = rx;
+                          lastY = ry;
+                          return true;
+                      }
+                      if (a == MotionEvent.ACTION_UP) {
+                          if (drag) {
+                              float dx = rx - x0, lim = card.getWidth() * 0.28f;
+                              if (dx > lim) fling(true);
+                              else if (dx < -lim) fling(false);
+                              else snapBack();
+                          }
+                          drag = multi = false;
+                          return true;
+                      }
+                      if (a == MotionEvent.ACTION_CANCEL) {
+                          if (drag) snapBack();
+                          drag = multi = false;
+                          return true;
+                      }
+                      return true;
+                  }
+              }
+
+              void snapBack() {
+                  if (card == null) return;
+                  card.animate().translationX(0).translationY(0).rotation(0).setDuration(200).setListener(null).start();
+                  stampKeep.animate().alpha(0).setDuration(150).start();
+                  stampDel.animate().alpha(0).setDuration(150).start();
+              }
+
+              void fling(boolean keep) {
+                  if (card == null || busy) return;
+                  busy = true;
+                  stopVideo();
+                  if (cardImage != null) cardImage.resetZoom();
+                  (keep ? stampKeep : stampDel).setAlpha(1f);
+                  float w = cardHost.getWidth() * 1.4f;
+                  final View c = card;
+                  c.animate().translationX(keep ? w : -w).translationY(c.getTranslationY() + dp(40))
+                          .rotation(keep ? 25 : -25).setDuration(260)
+                          .setListener(new AnimatorListenerAdapter() {
+                              @Override public void onAnimationEnd(Animator a) {
+                                  c.animate().setListener(null);
+                                  if (keep) doKeep(); else doDelete();
+                              }
+                          }).start();
+              }
+
+              // ================================================================ vidéo
+
+              final Runnable tick = new Runnable() {
+                  @Override public void run() {
+                      if (video != null && seekBar != null && !userSeeking) {
+                          int pos = video.getCurrentPosition();
+                          int dur = video.getDuration();
+                          if (dur > 0 && seekBar.getMax() != dur) {
+                              seekBar.setMax(dur);
+                              if (tDur != null) tDur.setText(fmtDur(dur));
+                          }
+                          seekBar.setProgress(pos);
+                          if (tCur != null) tCur.setText(fmtDur(pos));
+                      }
+                      if (card != null && mode == VIDEO) ui.postDelayed(this, 200);
+                  }
+              };
+
+              void togglePlay() {
+                  if (mode != VIDEO || cardItem == null) return;
+                  if (video == null) startVideo(true, seekBar != null ? seekBar.getProgress() : 0);
+                  else if (video.isPlaying()) video.pause();
+                  else video.start();
+                  refreshPlayUi();
+              }
+
+              void startVideo(boolean autoplay, int seekMs) {
+                  if (card == null || cardItem == null) return;
+                  final VideoView vv = new VideoView(this);
+                  video = vv;
+                  vv.setAudioFocusRequest(muted() ? AudioManager.AUDIOFOCUS_NONE : AudioManager.AUDIOFOCUS_GAIN);
+                  vv.setVideoURI(cardItem.uri);
+                  vv.setOnPreparedListener(mp -> {
+                      if (video != vv) return;
+                      player = mp;
+                      applyMute();
+                      mp.setOnInfoListener((p, what, extra) -> {
+                          if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && cardImage != null) cardImage.setVisibility(View.INVISIBLE);
+                          return false;
+                      });
+                      if (seekMs > 0) seekTo(seekMs);
+                      if (autoplay) vv.start();
+                      refreshPlayUi();
+                  });
+                  vv.setOnCompletionListener(mp -> refreshPlayUi());
+                  vv.setOnErrorListener((mp, w, x) -> { toast("Impossible de lire cette vidéo."); stopVideo(); return true; });
+                  card.addView(vv, 1, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+                  refreshPlayUi();
+              }
+
+              void seekTo(int ms) {
+                  if (player == null) return;
+                  try { player.seekTo(ms, MediaPlayer.SEEK_CLOSEST); } catch (Exception e) { if (video != null) video.seekTo(ms); }
+              }
+
+              void seekBy(int delta) {
+                  if (video == null || player == null) {
+                      toast("Lance d'abord la vidéo avec ▶");
+                      return;
+                  }
+                  int dur = video.getDuration();
+                  int pos = Math.max(0, Math.min(dur > 0 ? dur : Integer.MAX_VALUE, video.getCurrentPosition() + delta));
+                  seekTo(pos);
+                  if (seekBar != null) seekBar.setProgress(pos);
+                  if (tCur != null) tCur.setText(fmtDur(pos));
+                  if (seekHint != null) {
+                      seekHint.setText(delta < 0 ? "⏪  5 s" : "5 s  ⏩");
+                      FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) seekHint.getLayoutParams();
+                      lp.gravity = Gravity.CENTER_VERTICAL | (delta < 0 ? Gravity.START : Gravity.END);
+                      lp.setMargins(dp(30), 0, dp(30), 0);
+                      seekHint.setLayoutParams(lp);
+                      seekHint.animate().cancel();
+                      seekHint.setAlpha(1f);
+                      seekHint.animate().alpha(0f).setStartDelay(450).setDuration(300).start();
+                  }
+              }
+
+              void applyMute() {
+                  boolean m = muted();
+                  if (player != null) {
+                      try { player.setVolume(m ? 0f : 1f, m ? 0f : 1f); } catch (Exception ignored) { }
+                  }
+                  if (muteBtn != null) muteBtn.setText(m ? "🔇" : "🔊");
+              }
+
+              void refreshPlayUi() {
+                  boolean playing = video != null && video.isPlaying();
+                  if (playBtn != null) playBtn.setVisibility(playing ? View.GONE : View.VISIBLE);
+                  if (ppBtn != null) ppBtn.setText(playing ? "⏸" : "▶");
+              }
+
+              void stopVideo() {
+                  if (video != null) {
+                      try { video.stopPlayback(); } catch (Exception ignored) { }
+                      ViewGroup p = (ViewGroup) video.getParent();
+                      if (p != null) p.removeView(video);
+                      video = null;
+                  }
+                  player = null;
+                  userSeeking = false;
+                  if (cardImage != null) cardImage.setVisibility(View.VISIBLE);
+                  if (seekBar != null) seekBar.setProgress(0);
+                  if (tCur != null) tCur.setText("0:00");
+                  refreshPlayUi();
+              }
+
+              // ================================================================ actions
+
+              void doKeep() {
+                  Action a = new Action();
+                  a.mode = mode;
+                  a.index = index[mode];
+                  a.item = cardItem;
+                  a.kept = true;
+                  Set<String> s = keptSet(mode);
+                  s.add(String.valueOf(cardItem.id));
+                  saveKept(mode, s);
+                  history.push(a);
+                  index[mode]++;
+                  showCard();
+              }
+
+              void doDelete() {
+                  pendingDelete = cardItem;
+                  List<Uri> uris = Collections.singletonList(cardItem.uri);
+                  try {
+                      PendingIntent pi = permanent()
+                              ? MediaStore.createDeleteRequest(getContentResolver(), uris)
+                              : MediaStore.createTrashRequest(getContentResolver(), uris, true);
+                      startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE, null, 0, 0, 0);
+                  } catch (Exception e) {
+                      toast("Suppression impossible : " + e.getMessage());
+                      pendingDelete = null;
+                      showCard();
+                  }
+              }
+
+              void addFreed(long bytes) {
+                  long before = totalFreed();
+                  long after = Math.max(0, before + bytes);
+                  prefs.edit().putLong("total_freed", after).apply();
+                  if (bytes > 0 && after / GO > before / GO) celebrate(after / GO);
+              }
+
+              void celebrate(long go) {
+                  fireworks.launch("🎉  " + go + " Go libéré" + (go > 1 ? "s" : "") + " !", "Bravo, ton téléphone respire 🚀");
+              }
+
+              void undo() {
+                  if (busy) return;
+                  if (history.isEmpty()) { toast("Rien à annuler."); return; }
+                  Action a = history.pop();
+                  if (!a.kept && !a.trashed) {
+                      toast("Supprimée définitivement : impossible de la récupérer.");
+                      return;
+                  }
+                  if (a.mode != mode) { stopVideo(); mode = a.mode; styleTabs(); }
+                  if (a.kept) {
+                      Set<String> s = keptSet(a.mode);
+                      s.remove(String.valueOf(a.item.id));
+                      saveKept(a.mode, s);
+                      index[a.mode] = a.index;
+                      showCard();
+                  } else {
+                      pendingRestore = a;
+                      try {
+                          PendingIntent pi = MediaStore.createTrashRequest(getContentResolver(), Collections.singletonList(a.item.uri), false);
+                          startIntentSenderForResult(pi.getIntentSender(), REQ_RESTORE, null, 0, 0, 0);
+                      } catch (Exception e) {
+                          toast("Restauration impossible : " + e.getMessage());
+                          pendingRestore = null;
+                      }
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int req, int res, Intent data) {
+                  super.onActivityResult(req, res, data);
+                  if (req == REQ_DELETE) {
+                      Item it = pendingDelete;
+                      pendingDelete = null;
+                      if (res == RESULT_OK && it != null) {
+                          Action a = new Action();
+                          a.mode = mode;
+                          a.index = index[mode];
+                          a.item = it;
+                          a.trashed = !permanent();
+                          history.push(a);
+                          deleted[mode]++;
+                          freed[mode] += it.size;
+                          index[mode]++;
+                          addFreed(it.size);
+                      }
+                      showCard();
+                  } else if (req == REQ_RESTORE) {
+                      Action a = pendingRestore;
+                      pendingRestore = null;
+                      if (a == null) return;
+                      if (res == RESULT_OK) {
+                          deleted[a.mode] = Math.max(0, deleted[a.mode] - 1);
+                          freed[a.mode] = Math.max(0, freed[a.mode] - a.item.size);
+                          addFreed(-a.item.size);
+                          index[a.mode] = a.index;
+                          showCard();
+                      } else {
+                          history.push(a);
+                      }
+                  }
+              }
+
+              // ================================================================ réglages
+
+              void showSettings() {
+                  ArrayList<String> items = new ArrayList<>();
+                  items.add(permanent() ? "🗑  Suppression : DÉFINITIVE (touche pour passer en corbeille)"
+                          : "🗑  Suppression : CORBEILLE du téléphone, récupérable 30 jours (touche pour passer en définitive)");
+                  items.add(muted() ? "🔇  Son des vidéos : coupé (touche pour activer)" : "🔊  Son des vidéos : activé (touche pour couper)");
+                  items.add(oldestFirst() ? "↕  Ordre : les plus anciennes d'abord" : "↕  Ordre : les plus récentes d'abord");
+                  items.add("↺  Revoir les " + (mode == PHOTO ? "photos" : "vidéos") + " déjà gardées");
+                  items.add("🎆  Voir le feu d'artifice");
+                  if (Build.VERSION.SDK_INT >= 31)
+                      items.add(MediaStore.canManageMedia(this) ? "⚡  Suppression sans confirmation : activée" : "⚡  Activer la suppression sans confirmation");
+                  new AlertDialog.Builder(this)
+                          .setTitle("Réglages")
+                          .setItems(items.toArray(new String[0]), (d, w) -> {
+                              if (w == 0) {
+                                  prefs.edit().putBoolean("permanent", !permanent()).apply();
+                                  toast(permanent() ? "Les médias seront supprimés définitivement (pas d'annulation possible)."
+                                          : "Les médias iront dans la corbeille du téléphone (annulation possible).");
+                              } else if (w == 1) {
+                                  prefs.edit().putBoolean("muted", !muted()).apply();
+                                  applyMute();
+                                  toast(muted() ? "Son coupé" : "Son activé");
+                              } else if (w == 2) {
+                                  prefs.edit().putBoolean("oldest", !oldestFirst()).apply();
+                                  loaded[0] = loaded[1] = false;
+                                  load(mode);
+                              } else if (w == 3) {
+                                  new AlertDialog.Builder(this)
+                                          .setMessage("Les " + (mode == PHOTO ? "photos" : "vidéos") + " que tu as gardées vont réapparaître pour être triées à nouveau. Continuer ?")
+                                          .setPositiveButton("Oui", (d2, w2) -> {
+                                              saveKept(mode, new HashSet<String>());
+                                              loaded[mode] = false;
+                                              load(mode);
+                                          })
+                                          .setNegativeButton("Non", null)
+                                          .show();
+                              } else if (w == 4) {
+                                  long go = Math.max(1, totalFreed() / GO);
+                                  celebrate(go);
+                              } else if (w == 5) {
+                                  openManageMedia();
+                              }
+                          })
+                          .show();
+              }
+
+              // ================================================================ image zoomable
+
+              static class ZoomImage extends ImageView {
+                  final Matrix base = new Matrix(), user = new Matrix(), drawM = new Matrix();
+                  float scale = 1f;
+
+                  ZoomImage(Context c) {
+                      super(c);
+                      setScaleType(ScaleType.MATRIX);
+                  }
+
+                  @Override public void setImageBitmap(Bitmap b) {
+                      super.setImageBitmap(b);
+                      fit();
+                  }
+
+                  @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+                      super.onSizeChanged(w, h, ow, oh);
+                      fit();
+                  }
+
+                  void fit() {
+                      Drawable d = getDrawable();
+                      if (d == null || getWidth() == 0 || getHeight() == 0) return;
+                      float dw = d.getIntrinsicWidth(), dh = d.getIntrinsicHeight();
+                      if (dw <= 0 || dh <= 0) return;
+                      float s = Math.min(getWidth() / dw, getHeight() / dh);
+                      base.reset();
+                      base.setScale(s, s);
+                      base.postTranslate((getWidth() - dw * s) / 2f, (getHeight() - dh * s) / 2f);
+                      apply();
+                  }
+
+                  void apply() {
+                      Drawable d = getDrawable();
+                      if (d != null) {
+                          RectF r = new RectF(0, 0, d.getIntrinsicWidth(), d.getIntrinsicHeight());
+                          Matrix m = new Matrix(base);
+                          m.postConcat(user);
+                          m.mapRect(r);
+                          float w = getWidth(), h = getHeight(), tx = 0, ty = 0;
+                          if (r.width() <= w) tx = (w - r.width()) / 2f - r.left;
+                          else if (r.left > 0) tx = -r.left;
+                          else if (r.right < w) tx = w - r.right;
+                          if (r.height() <= h) ty = (h - r.height()) / 2f - r.top;
+                          else if (r.top > 0) ty = -r.top;
+                          else if (r.bottom < h) ty = h - r.bottom;
+                          user.postTranslate(tx, ty);
+                      }
+                      drawM.set(base);
+                      drawM.postConcat(user);
+                      setImageMatrix(drawM);
+                  }
+
+                  void zoomBy(float f, float px, float py) {
+                      float ns = Math.max(1f, Math.min(8f, scale * f));
+                      float k = ns / scale;
+                      scale = ns;
+                      if (scale <= 1.001f) { user.reset(); scale = 1f; }
+                      else user.postScale(k, k, px, py);
+                      apply();
+                  }
+
+                  void pan(float dx, float dy) {
+                      user.postTranslate(dx, dy);
+                      apply();
+                  }
+
+                  boolean isZoomed() { return scale > 1.02f; }
+
+                  void toggleZoom(float x, float y) {
+                      if (isZoomed()) resetZoom();
+                      else zoomBy(2.5f, x, y);
+                  }
+
+                  void resetZoom() {
+                      user.reset();
+                      scale = 1f;
+                      apply();
+                  }
+              }
+
+              // ================================================================ feu d'artifice
+
+              static class Fireworks extends View {
+                  static class P { float x, y, vx, vy, life, max; int color; }
+                  static final int[] COLORS = {0xFFFF4D67, 0xFFFFC371, 0xFF2ED47A, 0xFF5BC8FF, 0xFFB98CFF, 0xFFFFFFFF, 0xFFFFE066};
+
+                  final ArrayList<P> ps = new ArrayList<>();
+                  final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final Paint big = new Paint(Paint.ANTI_ALIAS_FLAG), small = new Paint(Paint.ANTI_ALIAS_FLAG), pill = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final Random rnd = new Random();
+                  final float d;
+                  long start, last;
+                  int bursts;
+                  String msg = "", sub = "";
+
+                  Fireworks(Context c) {
+                      super(c);
+                      d = c.getResources().getDisplayMetrics().density;
+                      big.setColor(Color.WHITE);
+                      big.setTextSize(30 * d);
+                      big.setTypeface(Typeface.DEFAULT_BOLD);
+                      big.setTextAlign(Paint.Align.CENTER);
+                      small.setColor(0xFFDDDDEE);
+                      small.setTextSize(16 * d);
+                      small.setTextAlign(Paint.Align.CENTER);
+                      pill.setColor(0xCC1E1E26);
+                  }
+
+                  void launch(String m, String s) {
+                      msg = m;
+                      sub = s;
+                      ps.clear();
+                      bursts = 0;
+                      start = last = SystemClock.uptimeMillis();
+                      setVisibility(VISIBLE);
+                      postInvalidateOnAnimation();
+                  }
+
+                  void burst() {
+                      float cx = getWidth() * (0.15f + 0.7f * rnd.nextFloat());
+                      float cy = getHeight() * (0.12f + 0.4f * rnd.nextFloat());
+                      int color = COLORS[rnd.nextInt(COLORS.length)];
+                      int n = 70 + rnd.nextInt(40);
+                      for (int i = 0; i < n; i++) {
+                          P p = new P();
+                          double ang = rnd.nextDouble() * Math.PI * 2;
+                          float sp = (80 + rnd.nextFloat() * 220) * d;
+                          p.x = cx;
+                          p.y = cy;
+                          p.vx = (float) Math.cos(ang) * sp;
+                          p.vy = (float) Math.sin(ang) * sp;
+                          p.max = p.life = 1.1f + rnd.nextFloat() * 0.9f;
+                          p.color = rnd.nextInt(4) == 0 ? COLORS[rnd.nextInt(COLORS.length)] : color;
+                          ps.add(p);
+                      }
+                  }
+
+                  @Override
+                  protected void onDraw(Canvas c) {
+                      long now = SystemClock.uptimeMillis();
+                      float dt = Math.min(0.05f, (now - last) / 1000f);
+                      last = now;
+                      float t = (now - start) / 1000f;
+                      while (bursts < 9 && t > bursts * 0.32f) { burst(); bursts++; }
+
+                      for (int i = ps.size() - 1; i >= 0; i--) {
+                          P p = ps.get(i);
+                          p.life -= dt;
+                          if (p.life <= 0) { ps.remove(i); continue; }
+                          p.vy += 160 * d * dt;
+                          p.vx *= 0.985f;
+                          p.vy *= 0.985f;
+                          p.x += p.vx * dt;
+                          p.y += p.vy * dt;
+                          float k = p.life / p.max;
+                          paint.setColor(p.color);
+                          paint.setAlpha((int) (255 * Math.min(1f, k * 1.4f)));
+                          c.drawCircle(p.x, p.y, (1.5f + 2f * k) * d, paint);
+                      }
+
+                      float a = t < 0.3f ? t / 0.3f : (t > 3.6f ? Math.max(0f, 1f - (t - 3.6f) / 0.5f) : 1f);
+                      if (a > 0) {
+                          float sc = 0.7f + 0.3f * Math.min(1f, t / 0.3f);
+                          float cx = getWidth() / 2f, cy = getHeight() * 0.62f;
+                          c.save();
+                          c.scale(sc, sc, cx, cy);
+                          float w = Math.max(big.measureText(msg), small.measureText(sub)) + 48 * d;
+                          pill.setAlpha((int) (204 * a));
+                          c.drawRoundRect(cx - w / 2, cy - 52 * d, cx + w / 2, cy + 36 * d, 24 * d, 24 * d, pill);
+                          big.setAlpha((int) (255 * a));
+                          small.setAlpha((int) (255 * a));
+                          c.drawText(msg, cx, cy - 8 * d, big);
+                          c.drawText(sub, cx, cy + 20 * d, small);
+                          c.restore();
+                      }
+
+                      if (t > 4.2f && ps.isEmpty()) setVisibility(GONE);
+                      else postInvalidateOnAnimation();
+                  }
+              }
+          }
+          FIN_DU_FICHIER
+          mkdir -p app/src/main/res/drawable-nodpi
+          base64 -d > app/src/main/res/drawable-nodpi/ic_logo.jpg <<'FIN_DU_FICHIER'
+          /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkI
+          CQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQ
+          EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAGwAbADASIA
+          AhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQA
+          AAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3
+          ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWm
+          p6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEA
+          AwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSEx
+          BhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElK
+          U1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3
+          uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD4Mooo
+          r7UyCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAoo
+          ooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiii
+          gAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKA
+          CiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAK
+          KKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAoo
+          ooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiii
+          gAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKA
+          CiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAK
+          KKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAoo
+          ooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKCcVGz0A
+          PLU0yY71C0lRmQmqsBY80+tHmH1qvvoDH1osBZ8w+tHmH1qsGqQA0WSAl8w+tLvNMUe1OAPrSHZj
+          txoyaMUYpBZi5NGT60BRS49qBWEyfWjJpcY7Ubc9qAEyaMml2e1IVoATJoJbsadgjgU0/SlcnmEL
+          t60nmH1ppHoTTGz3FAuYeZT2akMzDv8ApUfI7Uw80rhzE/nt60CdvWqpJHNNMjClzFJ3LwlPrTw+
+          azxMR1NSpLnvTUhl0EGioUkqVWzVJ3AWiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKK
+          KKACiiigAooooAKCcUVG7UwEd8VA8nWklkqIknkmqSAUknmjJPSkHNPVT2qrACj1pypn6U9I+met
+          TBRUuXYErkaoB07VIFAp20A0oXmklfctJDcU7Bp6ofpTwg9KashkQB6U4Ie9ShRTgvtQOxGIwe/S
+          gJ9al2ml27QWYgAckntSsBEE9qXZ7U7zYcA+fHg9DuGDUwTGDSsS9Cv5Y9KTyx71ZIFJ5eT0pGMp
+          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
+          jDV/Q9Vl0m6dkY+VOhjkXsR2/X+ZqmUPpSGMmpcbhylu51BmYqrEgHiqTzyOetL5R9KPKPpSULBy
+          kDFj1NNwaseSew/Wk8k+lHKHKVWUnpxTfLJq55B9P1pfJPoKOUaiVREfSpEhx2qcREdqeEpqFirE
+          apUqrilAAoq0rDCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKK
+          KACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAoooo
+          AKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigA
+          ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACi
+          iigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKK
+          KACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAoooo
+          AKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigA
+          ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACi
+          iigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKK
+          KACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAoooo
+          AKKKKAP/2Q==
+          FIN_DU_FICHIER
+          mkdir -p app
+          base64 -d > app/swipic.keystore <<'FIN_DU_FICHIER'
+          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
+          7T3GO/s5AgInEA==
+          FIN_DU_FICHIER
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Compiler l'APK et le fichier Play Store (AAB)
+        run: gradle assembleRelease bundleRelease --no-daemon
+
+      - name: Renommer les fichiers
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Swipic.apk
+          cp app/build/outputs/bundle/release/app-release.aab Swipic-PlayStore.aab
+
+      - name: Publier les fichiers a telecharger
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: swipic-v${{ github.run_number }}
+          name: Swipic 1.2 (build ${{ github.run_number }})
+          body: |
+            Swipic.apk : a installer directement sur ton telephone.
+            Swipic-PlayStore.aab : a envoyer dans la Google Play Console.
+          files: |
+            Swipic.apk
+            Swipic-PlayStore.aab
