@@ -42,24 +42,9 @@
 
 ---
 
-## 📲 Installation
-
-1. Ouvre l'onglet **Releases** de ce dépôt
-2. Télécharge **TriPhotos.apk** dans la dernière version
-3. Ouvre le fichier et autorise l'installation depuis cette source
-4. Lance l'appli et choisis **« Tout autoriser »** pour l'accès aux photos et vidéos
-
-> 💡 Conseil : active **⚡ Gestion des médias** depuis le bandeau de l'appli. Sans ça, Android demande une confirmation à chaque suppression.
 
 ---
 
-## 🔄 Mettre à jour l'appli
-
-L'appli entière est contenue dans un seul fichier : `.github/workflows/build.yml`.
-
-1. Remplace ce fichier par la nouvelle version (**Add file → Upload files** dans le dossier `.github/workflows`)
-2. GitHub fabrique automatiquement l'APK (onglet **Actions**, environ 5 minutes)
-3. Télécharge le nouvel APK dans **Releases** et installe-le par-dessus l'ancien
 
 ---
 
@@ -76,12 +61,6 @@ Tri Photos fonctionne **100 % sur ton téléphone**. Aucune photo, aucune vidéo
 
 ---
 
-## 📝 Versions
-
-| Version | Nouveautés |
-|---|---|
-| **1.1** | Zoom sur les photos, pleine qualité, barre de progression vidéo, double-tap ±5 s, réglage du son, feu d'artifice à chaque Go libéré, nouveau logo |
-| **1.0** | Première version : tri façon Tinder des photos et vidéos, corbeille, annulation |
 
 ---
 
